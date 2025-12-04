@@ -1,6 +1,5 @@
-// source/kernel.c
-// Task 2 Required Function 1: sum_of_three
 #include "drivers/fb.h"
+#include "drivers/terminal.h"
 int sum_of_three(int a, int b, int c) {
     return a + b + c;
 }
@@ -17,6 +16,7 @@ int max_of_two(int x, int y) {
 
 // The C entry point, called from loader.asm
 void kernel_main() {
+	
      fb_clear();
      fb_write_str("Tiny OS",11,1);
      fb_move_cursor(0,1);
@@ -32,5 +32,7 @@ void kernel_main() {
     //(void)result_max;
     fb_move_cursor(5,3);
     fb_write_str("This text is offset by 5 columns ",15,0);
-    // Control returns to loader.asm, which executes cli/hlt.
+    terminal_run();
+    while(1){
+    }
 }
