@@ -105,3 +105,121 @@ The `Makefile`'s `run` command was updated to use **QEMU Curses mode** (`-curses
 To quit the kernel, a separate terminal must be opened to run `telnet 45454`, followed by the command `quit`.
 
 ---
+# Worksheet 2 part 2 Implementation
+This document serves as the documentation for Worksheet 2, covering the extension of the Framebuffer driver (Part 1) and the implementation of Interrupt Handling and a Command Line Interface (CLI) (Part 2).    
+## Part 1: Framebuffer (FB) Driver Extension
+The basic framebuffer driver was extended to a complete 2D API, allowing the kernel to control cursor position, text color, and output strings. <br>
+***.Key Files :*** `drivers/fb.c`, `drivers/fb.h`. <br>
+***Core Framebuffer API :*** The API provides high-level functions to manage the text mode VRAM (Video RAM) and cursor state. <br>
+**Function Description Implementation Details** `fb_write_char` Writes a character to the VRAM at the current position.Handles scrolling, newline (\n), and backspace         (\b).<br>
+* `fb_print(str)` : Prints a null-terminated string.Iterates over the string, calling `fb_write_char` for each character.
+* `fb_move(x, y)`: Sets the cursor position.Communicates with the VGA controller registers (0x3D4, 0x3D5) to update the cursor position
+* `fb_set_color(fg, bg)` : Sets the foreground and background color.Updates global color variables used by `fb_write_char`.
+* `fb_clear()` : Clears the screen.Iterates through VRAM, setting all cells to a blank space character with the default color.
+***Code Snippet:*** Cursor Control (fb_move)This snippet demonstrates low-level I/O port communication to manipulate the hardware cursor.
+```c 
+    // In drivers/fb.c
+    void fb_move(unsigned short x, unsigned short y) {
+      // Calculate the linear position (0 to 1999)
+      unsigned short pos = y * 80 + x;
+
+      // Send the high byte of the position
+      outb(0x3D4, 14); // Cursor Location High Register 
+      outb(0x3D5, (unsigned char)(pos >> 8));
+
+      // Send the low byte of the position
+      outb(0x3D4, 15); // Cursor Location Low Register 
+      outb(0x3D5, (unsigned char)pos);
+  }
+```
+---
+## Part 2: Interrupts and Command Line Interface (CLI)
+This section details the setup of the interrupt system and the implementation of the main application logic.
+***the terminal Task 1 & 2 :*** 
+Interrupt Handling and Keyboard DriverThe system was configured to receive keyboard input asynchronously using interrupts (IRQ1).<br>
+***Key Files:***   `drivers/interrupt.c`, `drivers/pic.c`, `source/interrupt_asm.s`, `drivers/keyboard.c`.<br>
+***Interrupt Flow PIC Remapping:***    `pic_remap()` was called to map IRQs to the range `0x20` to `0x2F` to avoid CPU exceptions. <br>
+***IDT Setup:***    The Interrupt Descriptor Table (IDT) was initialized and loaded using `lidt`. <br>
+***Keyboard Handler:***   When a key is pressed, the CPU executes the assembly stub, which calls the C handler `interrupt_handler`. <br>
+***Buffer Filling:***   If the interrupt is from the keyboard (IRQ1), `interrupt_handler` reads the scancode, converts it to `ASCII`, and places it into the global circular buffer, `input_buffer`. <br>
+### Code Snippet: Keyboard Buffer Update
+```c
+u8int ascii = keyboard_scan_code_to_ascii(input); 
+if (ascii != 0) {
+    // Add character to the buffer
+    input_buffer[write_index] = ascii;
+    // Advance index using modulo arithmetic for circular buffer
+    write_index = (write_index + 1) % INPUT_BUFFER_SIZE;
+}
+// After handling, MUST acknowledge the PIC 
+(pic_acknowledge(interrupt));
+```
+
+## Task 3: Command Interpreter (Terminal) :
+The terminal acts as the shell, reading from the interrupt-driven buffer and executing commands.
+The core challenge was implementing safe buffer reading and command parsing. <br>
+***Key Files:***   `drivers/terminal.c`, `drivers/terminal.h`. <br>
+***Synchronization getc():***  The `getc()` function is the critical path between the asynchronous interrupt code and the synchronous terminal loop. It uses interrupt control functions `(cli/sti)` to prevent concurrent modification of the buffer indices.
+``` c
+s8int getc() {
+    s8int c;
+
+    // 1. Wait until character is available
+    while (read_index == write_index) {
+        // Spin lock 
+    }
+
+    // 2. Critical Section: Disable interrupts to safely access the buffer
+    disable_hardware_interrupts(); 
+
+    c = input_buffer[read_index];
+    read_index = (read_index + 1) % INPUT_BUFFER_SIZE; 
+
+    // 3. Re-enable interrupts
+    enable_hardware_interrupts(); 
+
+    return c; 
+}
+```
+### Command Execution Flow
+The `terminal_run()` function implements an infinite loop that Displays the prompt `(>)Repeatedly calls getc()`, echoing input to the screen.On receiving a newline (\n), it executes `execute_command()`. `execute_command()` uses a simple string comparison against a struct command table to dispatch control to the appropriate handler function.
+### CommandHandler Function Description :
+* help : it Displays a list of all available commands.
+```bash
+cmd_help
+```
+* version : it Displays the kernel version string.
+```bash
+cmd_version
+```
+* shutdown :It prints a shutdown message and enters a halt loop.
+```bash
+cmd_shutdown
+```
+## Build and Execution Instructions :
+The kernel is built using `gcc` (32-bit compilation) and `nasm` for assembly files, orchestrated by the `Makefile`.
+***Prerequisites*** :
+```bash
+GCC #(with 32-bit support)
+NASM
+QEMU  #(for running the kernel)
+Telnet #(for exiting QEMU)
+Build Commands
+```
+Clean up previous build artifacts.
+```bash
+make clean
+``` 
+# Compile the kernel and linker (creates iso/boot/kernel.elf)
+```bash
+make
+``` 
+Run Command (with Serial Console for Safe Exit)To run the kernel and ensure a way to quit QEMU, the serial port is connected to a TCP server on port 4545435.
+```bash
+# Run QEMU with the kernel and serial port configuration
+qemu-system-i386 -kernel iso/boot/kernel.elf -serial tcp::45454,server,nowait
+```
+### Quitting QEMU : 
+* Open a new terminal window
+* Connect to the QEMU serial console: `telnet 4545437`.
+* Type `quit` and press `Enter` to exit the QEMU process.
